@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Moox\Localization;
 
 use Livewire\Livewire;
+use Moox\Audit\Support\AuditPackageRegistry;
+use Moox\Core\Installer\Contracts\AssetInstallerInterface;
 use Moox\Core\MooxServiceProvider;
 use Moox\Localization\Filament\Providers\LocalizationPanelProvider;
 use Moox\Localization\Installers\DefaultEnglishLocalizationInstaller;
@@ -42,7 +44,6 @@ class LocalizationServiceProvider extends MooxServiceProvider
             ->hasConfigFile(['localization'])
             ->hasViews()
             ->hasTranslations()
-            ->hasMigrations()
             ->hasCommands()
             ->hasMigration('create_localizations_table');
     }
@@ -64,7 +65,7 @@ class LocalizationServiceProvider extends MooxServiceProvider
     /**
      * Optional: vom Moox-Installer auswertbare Custom-Installer
      *
-     * @return array<\Moox\Core\Installer\Contracts\AssetInstallerInterface>
+     * @return array<AssetInstallerInterface>
      */
     public function getCustomInstallers(): array
     {
@@ -81,5 +82,16 @@ class LocalizationServiceProvider extends MooxServiceProvider
                 'data' => ['default-english'],     // Inhalt egal, wird von deinem Installer faktisch ignoriert
             ],
         ];
+    }
+
+    public function packageBooted(): void
+    {
+        if (
+            class_exists(AuditPackageRegistry::class)
+            && config('audit.enabled', true)
+            && config('localization.audit.enabled', true)
+        ) {
+            AuditPackageRegistry::register('localization', config('localization.audit', []));
+        }
     }
 }

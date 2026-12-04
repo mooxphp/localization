@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Moox\Localization\Filament\Resources;
 
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
@@ -19,6 +19,7 @@ use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Support\Str;
 use Moox\Core\Entities\Items\Record\BaseRecordResource;
+use Moox\Core\Traits\InteractsWithAuditResourceRelations;
 use Moox\Data\Models\StaticLanguage;
 use Moox\Data\Models\StaticLocale;
 use Moox\Localization\Filament\Resources\LocalizationResource\Pages\CreateLocalization;
@@ -29,6 +30,8 @@ use Moox\Localization\Models\Localization;
 
 class LocalizationResource extends BaseRecordResource
 {
+    use InteractsWithAuditResourceRelations;
+
     protected static ?string $model = Localization::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'gmdi-language';
@@ -142,8 +145,8 @@ class LocalizationResource extends BaseRecordResource
                                     ->label(__('localization::fields.is_activ_admin'))
                                     ->default(true)
                                     ->disabled(function ($get, $livewire) {
-                                        // Disabled when this localization is set as default
-                                        $isDefault = $get('is_default') ?? $livewire->record?->is_default ?? false;
+                                        $record = $livewire->record;
+                                        $isDefault = $get('is_default') ?? ($record !== null ? $record->is_default : false);
 
                                         return $isDefault;
                                     }),
@@ -154,38 +157,57 @@ class LocalizationResource extends BaseRecordResource
                                     ->label(__('localization::fields.is_default'))
                                     ->default(false)
                                     ->disabled(function ($get, $livewire) {
-                                        // Disabled when English is selected as default
-                                        $localeVariant = $get('locale_variant') ?? $livewire->record?->locale_variant ?? '';
-                                        $isDefault = $get('is_default') ?? $livewire->record?->is_default ?? false;
+                                        $record = $livewire->record;
+                                        $localeVariant = $get('locale_variant') ?? ($record !== null ? $record->locale_variant : '');
+                                        $isDefault = $get('is_default') ?? ($record !== null ? $record->is_default : false);
 
-                                        // If it is an English localization AND already set as default
                                         if (strpos($localeVariant, 'en_') === 0 && $isDefault) {
                                             return true;
                                         }
 
                                         return false;
                                     })
-                                    ->afterStateUpdated(function ($state, $set, $get, $livewire) {
+                                    ->afterStateUpdated(function ($state, $set, $livewire) {
                                         if ($state) {
-                                            // When activated as default, automatically set is_active_admin to true
                                             $set('is_active_admin', true);
 
                                             $currentRecordId = $livewire->record?->id;
-                                            $languageId = $get('language_id');
 
-                                            Localization::where('language_id', $languageId)
-                                                ->when($currentRecordId, function ($query) use ($currentRecordId) {
-                                                    $query->where('id', '!=', $currentRecordId);
-                                                })
+                                            Localization::query()
+                                                ->when($currentRecordId, fn ($query) => $query->where('id', '!=', $currentRecordId))
                                                 ->update(['is_default' => false]);
                                         } else {
-                                            // When default is deactivated, always set en_US as default
                                             $enUsLocale = Localization::where('locale_variant', 'en_US')->first();
-                                            if ($enUsLocale) {
+                                            if ($enUsLocale && $enUsLocale->id !== $livewire->record?->id) {
                                                 $enUsLocale->update(['is_default' => true, 'is_active_admin' => true]);
                                             }
                                         }
                                     }),
+                                Toggle::make('use_native_names')
+                                    ->label(__('localization::fields.use_native_names'))
+                                    ->default(true)
+                                    ->helperText(__('localization::fields.use_native_names_help')),
+                                Toggle::make('show_regional_variants')
+                                    ->label(__('localization::fields.show_regional_variants'))
+                                    ->default(true)
+                                    ->live()
+                                    ->helperText(__('localization::fields.show_regional_variants_help'))
+                                    ->afterStateUpdated(function (bool $state, Set $set): void {
+                                        if (! $state) {
+                                            $set('use_country_translations', false);
+                                        }
+                                    }),
+                                Toggle::make('use_country_translations')
+                                    ->label(__('localization::fields.use_country_translations'))
+                                    ->default(true)
+                                    ->disabled(fn (Get $get): bool => ! ($get('show_regional_variants') ?? true))
+                                    ->helperText(fn (Get $get): ?string => ($get('show_regional_variants') ?? true)
+                                        ? __('localization::fields.country_names_follow_default')
+                                        : __('localization::fields.country_names_requires_regional')),
+                                Toggle::make('use_country_icon')
+                                    ->label(__('localization::fields.use_country_icon'))
+                                    ->default(false)
+                                    ->helperText(__('localization::fields.use_country_icon_help')),
                                 TextInput::make('routing_path')
                                     ->label(__('localization::fields.routing_path'))
                                     ->nullable(),
@@ -199,9 +221,6 @@ class LocalizationResource extends BaseRecordResource
                                     ->label(__('localization::fields.translation_status'))
                                     ->numeric()
                                     ->nullable(),
-                                Textarea::make('language_settings')
-                                    ->label(__('localization::fields.language_settings'))
-                                    ->json(),
                             ])
                             ->columnSpan(2),
                         Grid::make()
@@ -294,40 +313,31 @@ class LocalizationResource extends BaseRecordResource
                             }
                         }
                     }),
-                // Config Toggles Group
-                ToggleColumn::make('language_settings->use_native_names')
-                    ->label('Native')
+                // Display name & flag toggles (order: Native → Regional → Country names → Country flag)
+                ToggleColumn::make('use_native_names')
+                    ->label(__('localization::fields.native'))
                     ->width(80)
-                    ->getStateUsing(function ($record) {
-                        return $record->getLanguageSetting('use_native_names');
-                    })
-                    ->afterStateUpdated(function ($state, $record) {
-                        $settings = $record->language_settings ?? [];
-                        $settings['use_native_names'] = $state;
-                        $record->update(['language_settings' => $settings]);
-                    }),
-                ToggleColumn::make('language_settings->show_regional_variants')
-                    ->label('Regional')
+                    ->tooltip(__('localization::fields.use_native_names_help')),
+                ToggleColumn::make('show_regional_variants')
+                    ->label(__('localization::fields.regional'))
                     ->width(80)
-                    ->getStateUsing(function ($record) {
-                        return $record->getLanguageSetting('show_regional_variants');
-                    })
-                    ->afterStateUpdated(function ($state, $record) {
-                        $settings = $record->language_settings ?? [];
-                        $settings['show_regional_variants'] = $state;
-                        $record->update(['language_settings' => $settings]);
+                    ->tooltip(__('localization::fields.show_regional_variants_help'))
+                    ->afterStateUpdated(function (bool $state, Localization $record): void {
+                        if (! $state) {
+                            $record->update(['use_country_translations' => false]);
+                        }
                     }),
-                ToggleColumn::make('language_settings->use_country_translations')
-                    ->label('Country')
-                    ->width(80)
-                    ->getStateUsing(function ($record) {
-                        return $record->getLanguageSetting('use_country_translations');
-                    })
-                    ->afterStateUpdated(function ($state, $record) {
-                        $settings = $record->language_settings ?? [];
-                        $settings['use_country_translations'] = $state;
-                        $record->update(['language_settings' => $settings]);
-                    }),
+                ToggleColumn::make('use_country_translations')
+                    ->label(__('localization::fields.country_names'))
+                    ->width(95)
+                    ->tooltip(fn (Localization $record): ?string => $record->show_regional_variants
+                        ? __('localization::fields.country_names_follow_default')
+                        : __('localization::fields.country_names_requires_regional'))
+                    ->disabled(fn (Localization $record): bool => ! $record->show_regional_variants),
+                ToggleColumn::make('use_country_icon')
+                    ->label(__('localization::fields.country_flag'))
+                    ->width(95)
+                    ->tooltip(__('localization::fields.use_country_icon_help')),
                 TextColumn::make('fallback_behaviour')
                     ->label(__('localization::fields.fallback_behaviour')),
                 TextColumn::make('language_routing')

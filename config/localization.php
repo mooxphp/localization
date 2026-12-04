@@ -1,5 +1,8 @@
 <?php
 
+use Moox\Localization\Filament\Resources\LocalizationResource;
+use Moox\Localization\Models\Localization;
+
 /*
 |--------------------------------------------------------------------------
 | Moox Configuration
@@ -36,33 +39,7 @@ return [
     |
     */
     'tabs' => [
-        'all' => [
-            'label' => 'trans//core::core.all',
-            'icon' => 'gmdi-filter-list',
-            'query' => [],
-        ],
-        '0' => [
-            'label' => 'LTR',
-            'icon' => 'gmdi-filter-list',
-            'query' => [
-                [
-                    'field' => 'type',
-                    'operator' => '=',
-                    'value' => 'LTR',
-                ],
-            ],
-        ],
-        '1' => [
-            'label' => 'RTL',
-            'icon' => 'gmdi-filter-list',
-            'query' => [
-                [
-                    'field' => 'type',
-                    'operator' => '=',
-                    'value' => 'RTL',
-                ],
-            ],
-        ],
+
     ],
 
     /*
@@ -79,16 +56,46 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Language Selector
+    | Audit defaults
     |--------------------------------------------------------------------------
     |
-    | Configuration for the language selector component.
+    | Registered with moox/audit when installed. Override in config/audit.php.
+    | Disable this package: set enabled => false (or AUDIT_ENABLED=false globally).
     |
     */
-    'language_selector' => [
-        'use_native_names' => true, // Use native language names instead of English names
-        'show_regional_variants' => true, // Show regional variants (e.g., de_CH, en_US)
-        'use_country_translations' => true, // Use translated country names (e.g., Österreich for German, Austria for English)
+
+    'audit' => [
+        'enabled' => true,
+        'models' => [
+            Localization::class => [
+                'log_name' => 'localization',
+                'attributes' => [
+                    'language_id',
+                    'title',
+                    'slug',
+                    'locale_variant',
+                    'fallback_language_id',
+                    'is_active_admin',
+                    'is_active_frontend',
+                    'is_default',
+                    'fallback_behaviour',
+                    'language_routing',
+                    'routing_path',
+                    'routing_subdomain',
+                    'routing_domain',
+                    'translation_status',
+                    'use_native_names',
+                    'show_regional_variants',
+                    'use_country_translations',
+                    'use_country_icon',
+                ],
+            ],
+        ],
+        'filament' => [
+            LocalizationResource::class => [
+                'owner_model' => Localization::class,
+            ],
+        ],
     ],
 
 ];
